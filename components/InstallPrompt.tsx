@@ -74,10 +74,10 @@ export function InstallPrompt({ className = "" }: { className?: string }) {
       type="button"
       aria-label="Install BeatSync App"
       title="Install BeatSync as a Desktop/Mobile App"
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] shadow-raised-sm active:shadow-sunken-sm text-xs font-semibold text-[var(--text-primary)] hover:scale-105 transition-all cursor-pointer select-none shrink-0 ${className}`}
+      className={`inline-flex items-center justify-center h-8 w-8 sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3 sm:py-1.5 rounded-full bg-[var(--bg-surface)] shadow-raised-sm active:shadow-sunken-sm text-xs font-semibold text-[var(--text-primary)] hover:scale-105 transition-all cursor-pointer select-none shrink-0 ${className}`}
     >
-      <Download className="h-3.5 w-3.5 text-[#E07A5F]" />
-      <span>Install App</span>
+      <Download className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#E07A5F]" />
+      <span className="hidden sm:inline">Install App</span>
     </button>
   );
 }

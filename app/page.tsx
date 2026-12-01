@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, Suspense } from "react";
+import { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -14,8 +14,10 @@ import {
   Music2,
   Loader2,
   Sparkles,
-  TrendingUp,
   Flame,
+  Disc3,
+  Headphones,
+  Compass,
 } from "lucide-react";
 import { Track } from "@/types/track";
 import { useAudioStore } from "@/stores/useAudioStore";
@@ -23,6 +25,15 @@ import { useLikesStore } from "@/stores/useLikesStore";
 import { TrackCard } from "@/components/TrackCard";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { InstallPrompt } from "@/components/InstallPrompt";
+import type { HomeFeedResponse, HomeSection } from "@/app/api/home/route";
+
+const SECTION_ICONS: Record<HomeSection["iconType"], typeof Music2> = {
+  sparkles: Sparkles,
+  flame: Flame,
+  disc: Disc3,
+  headphones: Headphones,
+  compass: Compass,
+};
 
 interface CarouselSectionProps {
   title: string;
@@ -32,6 +43,7 @@ interface CarouselSectionProps {
   allTracks: Track[];
   onPlayTrack: (track: Track) => void;
   onPlayAll: () => void;
+  isUpdating?: boolean;
 }
 
 function CarouselSection({
@@ -42,6 +54,7 @@ function CarouselSection({
   allTracks,
   onPlayTrack,
   onPlayAll,
+  isUpdating = false,
 }: CarouselSectionProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -58,20 +71,23 @@ function CarouselSection({
     <div className="space-y-4">
       {/* Carousel Header */}
       <div className="flex items-center justify-between">
-        <div>
+        <div className="min-w-0 pr-2">
           <div className="flex items-center gap-2">
-            {Icon && <Icon className="h-5 w-5 text-[#E07A5F]" />}
-            <h2 className="text-2xl font-bold text-[var(--text-primary)] tracking-tight hover:underline cursor-pointer">
+            {Icon && <Icon className="h-5 w-5 text-[#E07A5F] shrink-0" />}
+            <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight hover:underline cursor-pointer truncate">
               {title}
             </h2>
+            {isUpdating && (
+              <Loader2 className="h-4 w-4 animate-spin text-[#E07A5F] shrink-0" />
+            )}
           </div>
           {subtitle && (
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">{subtitle}</p>
           )}
         </div>
 
         {/* Carousel Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={onPlayAll}
             className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] shadow-raised-sm active:shadow-sunken-sm transition-all cursor-pointer mr-1"
@@ -117,6 +133,18 @@ function CarouselSection({
   );
 }
 
+function readRecentlyPlayedFromStorage(): Track[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("beatsync_recently_played_v1");
+    if (!raw) return [];
+    const parsed: Track[] = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function HomeContent() {
   const router = useRouter();
 
@@ -130,42 +158,74 @@ function HomeContent() {
 
   const { syncLikes, likedTrackIds, likedTracks } = useLikesStore();
 
-  const [tracks, setTracks] = useState<Track[]>([]);
+  const [homeFeed, setHomeFeed] = useState<HomeFeedResponse | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUpdatingFeed, setIsUpdatingFeed] = useState(false);
 
-  // Sync likes and load default catalog tracks
+  const hasLoadedInitialRef = useRef(false);
+  const lastFetchedTrackIdRef = useRef<string | null | undefined>(undefined);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Sync likes on mount
   useEffect(() => {
     syncLikes();
-
-    fetch("/api/search")
-      .then((res) => res.json())
-      .then((data) => {
-        const loaded: Track[] = data.tracks || [];
-        setTracks(loaded);
-      })
-      .catch((err) => {
-        console.warn("[BeatSync] Failed to fetch initial catalog:", err);
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
   }, [syncLikes]);
 
-  // Load recently played tracks from localStorage
+  // Dynamically load or refresh homepage feed whenever last played song changes
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("beatsync_recently_played_v1");
-      if (raw) {
-        const parsed: Track[] = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setRecentlyPlayed(parsed);
-        }
-      }
-    } catch (err) {
-      console.warn("[BeatSync] Failed to read recently played tracks:", err);
+    const storedRecent = readRecentlyPlayedFromStorage();
+    setRecentlyPlayed(storedRecent);
+
+    const anchorTrack = currentTrack || storedRecent[0] || null;
+    const anchorId = anchorTrack?.id ?? null;
+
+    // Avoid redundant fetches for the exact same last-played track
+    if (lastFetchedTrackIdRef.current === anchorId && hasLoadedInitialRef.current) {
+      return;
     }
-  }, [currentTrack]);
+    lastFetchedTrackIdRef.current = anchorId;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (!hasLoadedInitialRef.current) {
+      setIsLoading(true);
+    } else {
+      setIsUpdatingFeed(true);
+    }
+
+    const params = new URLSearchParams();
+    if (anchorTrack) {
+      params.set("lastId", anchorTrack.id);
+      if (anchorTrack.title) params.set("lastTitle", anchorTrack.title);
+      if (anchorTrack.artist) params.set("lastArtist", anchorTrack.artist);
+    }
+
+    const endpoint = params.toString() ? `/api/home?${params.toString()}` : "/api/home";
+
+    fetch(endpoint, { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data: HomeFeedResponse) => {
+        if (data && Array.isArray(data.sections)) {
+          setHomeFeed(data);
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === "AbortError") return;
+        console.warn("[BeatSync] Failed to fetch dynamic home feed:", err);
+      })
+      .finally(() => {
+        if (abortControllerRef.current === controller) {
+          hasLoadedInitialRef.current = true;
+          setIsLoading(false);
+          setIsUpdatingFeed(false);
+        }
+      });
+  }, [currentTrack, syncLikes]);
 
   // Dynamic time-based greeting
   const getGreeting = () => {
@@ -175,21 +235,38 @@ function HomeContent() {
     return "Good evening";
   };
 
+  // Aggregate unique feed tracks so clicking any card seeds a clean auto-queue
+  const allFeedTracks = useMemo(() => {
+    const map = new Map<string, Track>();
+    for (const t of recentlyPlayed) {
+      if (t?.id && !map.has(t.id)) map.set(t.id, t);
+    }
+    for (const t of homeFeed?.quickTracks || []) {
+      if (t?.id && !map.has(t.id)) map.set(t.id, t);
+    }
+    for (const section of homeFeed?.sections || []) {
+      for (const t of section.tracks || []) {
+        if (t?.id && !map.has(t.id)) map.set(t.id, t);
+      }
+    }
+    return Array.from(map.values());
+  }, [recentlyPlayed, homeFeed]);
+
   const handleTrackClick = (track: Track) => {
     if (currentTrack?.id === track.id) {
       togglePlay();
     } else {
-      playWithAutoQueue(track, tracks);
+      playWithAutoQueue(track, allFeedTracks);
     }
   };
 
-  // Compile quick 6 tiles: Liked Songs + 5 recently played (or top catalog)
-  const quickTracks: Track[] = (() => {
+  // Compile quick 6 tiles: Liked Songs + 5 recently played (topped up with diverse real music)
+  const quickTracks: Track[] = useMemo(() => {
     const result: Track[] = [];
     const seenIds = new Set<string>();
 
     for (const t of recentlyPlayed) {
-      if (!seenIds.has(t.id)) {
+      if (t?.id && !seenIds.has(t.id)) {
         seenIds.add(t.id);
         result.push(t);
         if (result.length === 5) break;
@@ -197,8 +274,8 @@ function HomeContent() {
     }
 
     if (result.length < 5) {
-      for (const t of tracks) {
-        if (!seenIds.has(t.id)) {
+      for (const t of homeFeed?.quickTracks || []) {
+        if (t?.id && !seenIds.has(t.id)) {
           seenIds.add(t.id);
           result.push(t);
           if (result.length === 5) break;
@@ -207,12 +284,9 @@ function HomeContent() {
     }
 
     return result;
-  })();
+  }, [recentlyPlayed, homeFeed]);
 
-  // Partition tracks for carousels
-  const popularHits = tracks.slice(0, 8);
-  const trendingNow = tracks.slice(8, 16);
-  const madeForYou = tracks.slice(16);
+  const sections = homeFeed?.sections || [];
 
   return (
     <div className="flex flex-col min-h-full">
@@ -273,7 +347,7 @@ function HomeContent() {
         {isLoading && (
           <div className="flex h-72 flex-col items-center justify-center gap-3 text-[var(--text-secondary)]">
             <Loader2 className="h-8 w-8 animate-spin text-[var(--text-primary)]" />
-            <p className="text-sm">Loading Discover feed...</p>
+            <p className="text-sm">Personalizing your feed...</p>
           </div>
         )}
 
@@ -310,7 +384,7 @@ function HomeContent() {
                   </div>
                 </Link>
 
-                {/* 2-6. 5 Recently Played / Top Tiles */}
+                {/* 2-6. 5 Recently Played / Diverse Real-Music Quick Tiles */}
                 {quickTracks.map((track) => {
                   const isCurrent = currentTrack?.id === track.id;
                   const isPlayingCurrent = isCurrent && isPlaying;
@@ -368,67 +442,63 @@ function HomeContent() {
               </div>
             </div>
 
-            {/* Horizontal Carousel 1: Popular Hits */}
-            {popularHits.length > 0 && (
-              <CarouselSection
-                title="Popular Hits"
-                subtitle="The biggest tracks streaming worldwide right now"
-                icon={Flame}
-                tracks={popularHits}
-                allTracks={tracks}
-                onPlayTrack={handleTrackClick}
-                onPlayAll={() => setQueue(popularHits, 0)}
-              />
-            )}
+            {/* Dynamic Music Sections (Carousels & Discovery Grid) */}
+            {sections.map((section, idx) => {
+              const Icon = SECTION_ICONS[section.iconType] || Sparkles;
 
-            {/* Horizontal Carousel 2: Trending Now */}
-            {trendingNow.length > 0 && (
-              <CarouselSection
-                title="Trending Now"
-                subtitle="Catch the wave of rising viral sensations"
-                icon={TrendingUp}
-                tracks={trendingNow}
-                allTracks={tracks}
-                onPlayTrack={handleTrackClick}
-                onPlayAll={() => setQueue(trendingNow, 0)}
-              />
-            )}
-
-            {/* Featured Section 3: Made For You Grid */}
-            {madeForYou.length > 0 && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="h-5 w-5 text-[#E07A5F]" />
-                      <h2 className="text-2xl font-bold text-[var(--text-primary)] tracking-tight hover:underline cursor-pointer">
-                        Made For You
-                      </h2>
+              if (section.layout === "grid") {
+                return (
+                  <div key={section.id} className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-2">
+                          <Icon className="h-5 w-5 text-[#E07A5F] shrink-0" />
+                          <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight hover:underline cursor-pointer truncate">
+                            {section.title}
+                          </h2>
+                        </div>
+                        {section.subtitle && (
+                          <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                            {section.subtitle}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => setQueue(section.tracks, 0)}
+                        className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] shadow-raised-sm active:shadow-sunken-sm transition-all cursor-pointer shrink-0"
+                      >
+                        Play All
+                      </button>
                     </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                      Personalized recommendations based on your listening habits
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setQueue(madeForYou, 0)}
-                    className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] shadow-raised-sm active:shadow-sunken-sm transition-all cursor-pointer"
-                  >
-                    Play All
-                  </button>
-                </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-5">
-                  {madeForYou.map((track) => (
-                    <TrackCard
-                      key={`made-for-you-${track.id}`}
-                      track={track}
-                      allTracks={tracks}
-                      onPlay={() => handleTrackClick(track)}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-5">
+                      {section.tracks.map((track) => (
+                        <TrackCard
+                          key={`${section.id}-${track.id}`}
+                          track={track}
+                          allTracks={allFeedTracks}
+                          onPlay={() => handleTrackClick(track)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <CarouselSection
+                  key={section.id}
+                  title={section.title}
+                  subtitle={section.subtitle}
+                  icon={Icon}
+                  tracks={section.tracks}
+                  allTracks={allFeedTracks}
+                  onPlayTrack={handleTrackClick}
+                  onPlayAll={() => setQueue(section.tracks, 0)}
+                  isUpdating={idx === 0 && isUpdatingFeed}
+                />
+              );
+            })}
           </section>
         )}
       </div>
