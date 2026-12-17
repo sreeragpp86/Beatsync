@@ -66,8 +66,9 @@ const recordRecentlyPlayed = (track: Track) => {
     const raw = localStorage.getItem('beatsync_recently_played_v1');
     const existing: Track[] = raw ? JSON.parse(raw) : [];
     const filtered = existing.filter((t) => t.id !== track.id);
-    const updated = [track, ...filtered].slice(0, 12);
+    const updated = [track, ...filtered].slice(0, 30);
     localStorage.setItem('beatsync_recently_played_v1', JSON.stringify(updated));
+    window.dispatchEvent(new Event('beatsync-history-updated'));
   } catch (e) {
     console.warn('[BeatSync] Failed to save recently played track:', e);
   }

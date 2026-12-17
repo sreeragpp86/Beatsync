@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Search, Heart } from "lucide-react";
+import { Home, Search, History, Heart } from "lucide-react";
 import { useLikesStore } from "@/stores/useLikesStore";
 
 export function MobileNav() {
@@ -21,6 +21,12 @@ export function MobileNav() {
       label: "Search",
       icon: Search,
       isActive: pathname === "/search",
+    },
+    {
+      href: "/history",
+      label: "History",
+      icon: History,
+      isActive: pathname === "/history",
     },
     {
       href: "/liked",

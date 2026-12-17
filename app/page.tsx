@@ -1,15 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo, Suspense } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Search,
   ChevronLeft,
   ChevronRight,
-  Play,
-  Pause,
   Heart,
   Music2,
   Loader2,
@@ -150,16 +147,14 @@ function HomeContent() {
 
   const {
     currentTrack,
-    isPlaying,
     setQueue,
     playWithAutoQueue,
     togglePlay,
   } = useAudioStore();
 
-  const { syncLikes, likedTrackIds, likedTracks } = useLikesStore();
+  const { syncLikes, likedTrackIds } = useLikesStore();
 
   const [homeFeed, setHomeFeed] = useState<HomeFeedResponse | null>(null);
-  const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdatingFeed, setIsUpdatingFeed] = useState(false);
 
@@ -175,7 +170,6 @@ function HomeContent() {
   // Dynamically load or refresh homepage feed whenever last played song changes
   useEffect(() => {
     const storedRecent = readRecentlyPlayedFromStorage();
-    setRecentlyPlayed(storedRecent);
 
     const anchorTrack = currentTrack || storedRecent[0] || null;
     const anchorId = anchorTrack?.id ?? null;
@@ -238,9 +232,6 @@ function HomeContent() {
   // Aggregate unique feed tracks so clicking any card seeds a clean auto-queue
   const allFeedTracks = useMemo(() => {
     const map = new Map<string, Track>();
-    for (const t of recentlyPlayed) {
-      if (t?.id && !map.has(t.id)) map.set(t.id, t);
-    }
     for (const t of homeFeed?.quickTracks || []) {
       if (t?.id && !map.has(t.id)) map.set(t.id, t);
     }
@@ -250,7 +241,7 @@ function HomeContent() {
       }
     }
     return Array.from(map.values());
-  }, [recentlyPlayed, homeFeed]);
+  }, [homeFeed]);
 
   const handleTrackClick = (track: Track) => {
     if (currentTrack?.id === track.id) {
@@ -259,32 +250,6 @@ function HomeContent() {
       playWithAutoQueue(track, allFeedTracks);
     }
   };
-
-  // Compile quick 6 tiles: Liked Songs + 5 recently played (topped up with diverse real music)
-  const quickTracks: Track[] = useMemo(() => {
-    const result: Track[] = [];
-    const seenIds = new Set<string>();
-
-    for (const t of recentlyPlayed) {
-      if (t?.id && !seenIds.has(t.id)) {
-        seenIds.add(t.id);
-        result.push(t);
-        if (result.length === 5) break;
-      }
-    }
-
-    if (result.length < 5) {
-      for (const t of homeFeed?.quickTracks || []) {
-        if (t?.id && !seenIds.has(t.id)) {
-          seenIds.add(t.id);
-          result.push(t);
-          if (result.length === 5) break;
-        }
-      }
-    }
-
-    return result;
-  }, [recentlyPlayed, homeFeed]);
 
   const sections = homeFeed?.sections || [];
 
@@ -353,93 +318,11 @@ function HomeContent() {
 
         {!isLoading && (
           <section className="space-y-8 sm:space-y-10 animate-in fade-in duration-300">
-            {/* Dynamic Greeting & Quick 6-Card Grid */}
+            {/* Dynamic Greeting */}
             <div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight">
                 {getGreeting()}
               </h1>
-
-              {/* Neomorphic 2x3 Quick Tiles Grid */}
-              <div className="mt-3 sm:mt-4 grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {/* 1. Liked Songs Tile */}
-                <Link
-                  href="/liked"
-                  className="group relative flex items-center rounded-2xl overflow-hidden bg-[var(--bg-surface)] shadow-raised-sm hover:shadow-raised active:shadow-sunken-sm transition-all p-1.5 sm:p-2 cursor-pointer min-w-0"
-                >
-                  <div className="flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-surface)] shadow-sunken-sm text-[#E07A5F]">
-                    <Heart className="h-5 w-5 sm:h-6 sm:w-6 fill-[#E07A5F]" />
-                  </div>
-                  <div className="px-2.5 sm:px-3 flex-1 min-w-0 truncate">
-                    <span className="font-bold text-xs sm:text-sm text-[var(--text-primary)] block truncate">
-                      Liked Songs
-                    </span>
-                    <span className="text-[10px] sm:text-xs text-[var(--text-secondary)] block truncate mt-0.5">
-                      {likedTracks.length} song{likedTracks.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <div className="ml-auto mr-2 opacity-0 group-hover:opacity-100 transition-opacity hidden sm:block">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-surface)] shadow-raised text-[var(--text-primary)]">
-                      <Play className="h-4 w-4 fill-current ml-0.5" />
-                    </div>
-                  </div>
-                </Link>
-
-                {/* 2-6. 5 Recently Played / Diverse Real-Music Quick Tiles */}
-                {quickTracks.map((track) => {
-                  const isCurrent = currentTrack?.id === track.id;
-                  const isPlayingCurrent = isCurrent && isPlaying;
-
-                  return (
-                    <div
-                      key={track.id}
-                      onClick={() => handleTrackClick(track)}
-                      className="group relative flex items-center rounded-2xl overflow-hidden bg-[var(--bg-surface)] shadow-raised-sm hover:shadow-raised active:shadow-sunken-sm transition-all p-1.5 sm:p-2 cursor-pointer min-w-0"
-                    >
-                      <div className="relative h-12 w-12 sm:h-14 sm:w-14 shrink-0 rounded-xl overflow-hidden bg-[var(--bg-surface)] shadow-sunken-sm">
-                        {track.cover_url ? (
-                          <Image
-                            src={track.cover_url}
-                            alt={track.title}
-                            fill
-                            sizes="64px"
-                            className="object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[var(--text-secondary)]">
-                            <Music2 className="h-5 w-5 sm:h-6 sm:w-6" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="px-2.5 sm:px-3 flex-1 min-w-0 truncate">
-                        <span className="font-bold text-xs sm:text-sm text-[var(--text-primary)] block truncate">
-                          {track.title}
-                        </span>
-                        <span className="text-[10px] sm:text-xs text-[var(--text-secondary)] block truncate mt-0.5">
-                          {track.artist}
-                        </span>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleTrackClick(track);
-                        }}
-                        aria-label={isPlayingCurrent ? `Pause ${track.title}` : `Play ${track.title}`}
-                        className={`mr-2 flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] transition-all cursor-pointer ${
-                          isPlayingCurrent
-                            ? "shadow-sunken opacity-100"
-                            : "shadow-raised opacity-0 group-hover:opacity-100 hover:scale-105 hidden sm:flex"
-                        }`}
-                      >
-                        {isPlayingCurrent ? (
-                          <Pause className="h-4 w-4 fill-current" />
-                        ) : (
-                          <Play className="h-4 w-4 fill-current ml-0.5" />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
 
             {/* Dynamic Music Sections (Carousels & Discovery Grid) */}

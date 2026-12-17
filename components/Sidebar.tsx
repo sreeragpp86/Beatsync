@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Home,
   Search,
+  History,
   Heart,
   Library,
   Plus,
@@ -74,6 +75,18 @@ export function Sidebar() {
           >
             <Search className="h-5 w-5 shrink-0" />
             <span>Search</span>
+          </Link>
+
+          <Link
+            href="/history"
+            className={`flex items-center gap-3.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              pathname === "/history"
+                ? "shadow-sunken-sm text-[var(--text-primary)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:shadow-raised-sm"
+            }`}
+          >
+            <History className="h-5 w-5 shrink-0" />
+            <span>History</span>
           </Link>
         </nav>
       </div>
